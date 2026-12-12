@@ -5,7 +5,8 @@
 # lost connection is rejoined, not swapped for the hotspot; SETUP > GRAINVIEW > WiFi OFF/ON
 # starts over.
 #
-# A tiny HTTP server serves the page (gzipped by gv_pico.py deploy) and a WebSocket at /ws:
+# A tiny HTTP server serves the page (gzipped by gv_pico.py deploy; else the firmware's own copy,
+# gv_webpage.py from tools/gv_build.py), the WiFi setup at /wifi and a WebSocket at /ws:
 #   out (binary)  r0 n + n*64 bytes   rows r0..r0+n-1 of what the OLED shows, left px in the
 #                                     high nibble (the Mac's frames too), at most every FRAME_MS
 #   in (text)     "B BACK"  "E +1"    a button press / encoder steps, as the panel's own
@@ -14,6 +15,10 @@
 # taken the last one, and a new client gets a full one.
 # Nothing blocks except the page itself (~6 KB) and the handshake. step() is driven from
 # main.py's loop. Runs under CPython too (no WiFi): Net(buf, key, wifi=False, port=...).
+#
+# /wifi: pick a network (scanned before the hotspot starts, or fresh when joined) + password ->
+# wifi.json (keeping ap_ssid / ap_password), then the WiFi starts over with it - how someone
+# without the Mac tools moves GRAINVIEW from its hotspot onto their own WiFi.
 import binascii
 import errno
 import hashlib
@@ -31,6 +36,8 @@ STALL_MS = 2000                               # a browser that doesn't take a fr
 STATUS_MS = 250
 MAX_WS = 3
 PAGES = (("gv_web.html.gz", True), ("gv_web.html", False))
+MAX_NETS = 12
+AGAIN_MS = 1500                               # /wifi saved: start over after this (the reply first)
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 AGAIN = (errno.EAGAIN, getattr(errno, "EWOULDBLOCK", errno.EAGAIN))
 
@@ -55,6 +62,7 @@ class Net:
         self.cs, self.srv, self.p = [], None, select.poll()
         self.wl, self.mode, self.ip, self.cfg = None, None, None, {}
         self.text = "-"                       # SETUP > GRAINVIEW > IP
+        self.nets, self.again = [], None      # /wifi: networks seen / when to start over
         if wifi:
             self.start()
         else:
@@ -84,8 +92,13 @@ class Net:
 
     def hotspot(self):
         import network
-        if self.wl is not None:
-            self.wl.active(False)
+        if self.wl is None:                   # what's around, for /wifi (the AP can't scan)
+            self.wl = network.WLAN(network.STA_IF)
+            self.wl.active(True)
+        elif self.mode == "sta":
+            self.wl.disconnect()              # (a join still trying won't scan)
+        self.nets = scan(self.wl)
+        self.wl.active(False)
         wl = self.wl = network.WLAN(network.AP_IF)
         wl.config(ssid=self.cfg.get("ap_ssid", "GRAINVIEW"),
                   key=self.cfg.get("ap_password", "grainview"))
@@ -143,6 +156,11 @@ class Net:
 
     def step(self):
         now = time.ticks_ms()
+        if self.again is not None and time.ticks_diff(now, self.again) >= 0:
+            self.again = None                 # /wifi saved: start over with the new wifi.json
+            self.stop()
+            self.start()
+            return
         if self.wl is not None:
             self.wifi_step(now)
         if self.srv is None:
@@ -216,12 +234,16 @@ class Net:
             c.s.setblocking(False)
 
     def request(self, c):
-        head = c.inb.split(b"\r\n\r\n", 1)[0].decode().split("\r\n")
-        path = (head[0].split(" ") + ["", ""])[1].split("?", 1)[0]
+        head, _, body = c.inb.partition(b"\r\n\r\n")
+        head = head.decode().split("\r\n")
+        meth, path = (head[0].split(" ") + ["", ""])[:2]
+        path = path.split("?", 1)[0]
         hdr = {}
         for h in head[1:]:
             k, _, v = h.partition(":")
             hdr[k.strip().lower()] = v.strip()
+        if meth == "POST" and len(body) < min(int(hdr.get("content-length", 0)), 1024):
+            return                            # the rest of the form is still coming
         try:
             if path == "/ws" and "sec-websocket-key" in hdr and len([x for x in self.cs if x.ws]) < MAX_WS:
                 acc = binascii.b2a_base64(hashlib.sha1(hdr["sec-websocket-key"].encode()
@@ -236,12 +258,21 @@ class Net:
             if path in ("/", "/index.html"):
                 self.page(c, "gzip" in hdr.get("accept-encoding", ""))
                 return
+            if path == "/wifi":
+                self.html(c, self.wifi_save(form(body)) if meth == "POST" else self.wifi_form())
+                return
             self.send_now(c, b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         except OSError:
             pass
         except Exception as e:                # (a bug here mustn't leave the socket open)
             print("gvnet request", path, repr(e))
         self.drop(c)
+
+    def head(self, c, n, gz=False):
+        self.send_now(c, ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                          "Content-Length: %d\r\nCache-Control: no-cache\r\n%s"
+                          "Connection: close\r\n\r\n" % (n, "Content-Encoding: gzip\r\n"
+                                                         if gz else "")).encode())
 
     def page(self, c, gz_ok):
         for name, gz in PAGES if gz_ok else (PAGES[1], PAGES[0]):   # gzip if it's taken
@@ -251,12 +282,8 @@ class Net:
                 continue
             with f:
                 f.seek(0, 2)
-                n = f.tell()
+                self.head(c, f.tell(), gz)
                 f.seek(0)
-                self.send_now(c, ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
-                                  "Content-Length: %d\r\nCache-Control: no-cache\r\n%s"
-                                  "Connection: close\r\n\r\n" % (n, "Content-Encoding: gzip\r\n"
-                                                                 if gz else "")).encode())
                 chunk = bytearray(1024)
                 while True:
                     k = f.readinto(chunk)
@@ -265,8 +292,55 @@ class Net:
                     self.send_now(c, memoryview(chunk)[:k])
             break
         else:
-            self.send_now(c, b"HTTP/1.1 500 No Page\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            try:
+                from gv_webpage import GZ     # the firmware's copy (in flash, not the heap)
+                self.head(c, len(GZ), True)
+                self.send_now(c, GZ)
+            except ImportError:
+                self.send_now(c, b"HTTP/1.1 500 No Page\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
         self.drop(c)
+
+    def html(self, c, body):
+        b = WIFI_PAGE.replace("@BODY@", body).encode()
+        self.head(c, len(b))
+        self.send_now(c, b)
+        self.drop(c)
+
+    # ---- /wifi: set up the WiFi from a browser ----
+    def wifi_form(self):
+        ssid = self.cfg.get("ssid", "")
+        if self.mode == "sta":
+            if self.ip:                       # joined: a fresh look (~2 s; the page is rare)
+                self.nets = scan(self.wl)
+            now = "joined &ldquo;%s&rdquo; as %s" % (esc(ssid), self.ip) if self.ip else \
+                "joining &ldquo;%s&rdquo;&hellip;" % esc(ssid)
+        else:
+            now = "running its own hotspot &ldquo;%s&rdquo; (no WiFi joined)" % \
+                esc(self.cfg.get("ap_ssid", "GRAINVIEW"))
+        nets = "".join('<button type="button" class="n" onclick="'
+                       "document.getElementById('s').value=this.textContent\">%s</button>" % esc(n)
+                       for n in self.nets)
+        forget = ('<form method="post" action="/wifi"><input type="hidden" name="ssid" value="">'
+                  '<button class="n">Forget &ldquo;%s&rdquo;: hotspot only</button></form>' % esc(ssid)
+                  if ssid else "")
+        return WIFI_FORM.replace("@NOW@", now).replace("@SSID@", esc(ssid)) \
+            .replace("@NETS@", '<p class="h">Tap one:</p>' + nets if nets else "") \
+            .replace("@FORGET@", forget)
+
+    def wifi_save(self, f):
+        ssid, cfg = f.get("ssid", "").strip(), dict(self.cfg)
+        if ssid:
+            cfg["ssid"], cfg["password"] = ssid, f.get("password", "")
+        else:
+            cfg.pop("ssid", None)
+            cfg.pop("password", None)
+        with open("wifi.json", "w") as o:
+            json.dump(cfg, o)
+        self.again = time.ticks_add(time.ticks_ms(), AGAIN_MS)
+        if ssid:
+            return WIFI_JOIN.replace("@SSID@", esc(ssid))
+        return WIFI_AP.replace("@AP@", esc(cfg.get("ap_ssid", "GRAINVIEW"))) \
+            .replace("@PW@", esc(cfg.get("ap_password", "grainview")))
 
     # ---- WebSocket ----
     def ws_in(self, c):
@@ -367,3 +441,93 @@ class Net:
         b[i:i + ln] = memoryview(a)[i:i + ln]  # (stays put until every browser has it)
         self.full, self.sent_at = False, now
         self.pend = [[c, [memoryview(h), memoryview(b)[i:i + ln]]] for c in ws]
+
+
+def scan(wl):
+    """The networks around, strongest first, names only (hidden ones left out)."""
+    try:
+        seen = sorted(wl.scan(), key=lambda r: -r[3])
+    except OSError as e:
+        print("gvnet scan", e)
+        return []
+    nets = []
+    for r in seen:
+        try:
+            n = r[0].decode()
+        except UnicodeError:
+            continue
+        if n and n not in nets:
+            nets.append(n)
+    return nets[:MAX_NETS]
+
+
+def form(body):
+    """application/x-www-form-urlencoded -> {name: value}."""
+    d = {}
+    for part in body.split(b"&"):
+        k, _, v = part.partition(b"=")
+        d[unq(k)] = unq(v)
+    return d
+
+
+def unq(b):
+    b, out, i = b.replace(b"+", b" "), bytearray(), 0
+    while i < len(b):
+        if b[i] == 37 and i + 3 <= len(b):    # %XX
+            try:
+                out.append(int(b[i + 1:i + 3].decode(), 16))
+                i += 3
+                continue
+            except ValueError:
+                pass
+        out.append(b[i])
+        i += 1
+    return bytes(out).decode()
+
+
+def esc(t):
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+WIFI_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>GRAINVIEW WiFi</title>
+<style>:root{color-scheme:light dark;--bg:#e9e9e6;--ink:#2b2d2f;--dim:#7b7f83;--edge:#c4c4bf}
+@media (prefers-color-scheme:dark){:root{--bg:#151617;--ink:#d6dade;--dim:#7d858c;--edge:#3a3c3e}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);
+font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:380px;margin:0 auto}h1{font-size:13px;letter-spacing:.18em;margin:4px 0 16px}
+label{display:block;margin:16px 0 6px;font-weight:600}.h{margin:8px 0 0;font-size:13px}
+input{width:100%;box-sizing:border-box;padding:11px;font:inherit;color:inherit;background:transparent;
+border:1px solid var(--edge);border-radius:6px}input[type=checkbox]{width:auto;margin:10px 6px 0 0}
+button{margin-top:20px;width:100%;padding:12px;font:inherit;font-weight:600;border:0;border-radius:6px;
+background:var(--ink);color:var(--bg);cursor:pointer}
+.n{display:block;margin:6px 0 0;padding:10px 11px;text-align:left;font-weight:400;color:inherit;
+background:transparent;border:1px solid var(--edge)}p{color:var(--dim)}a{color:inherit}
+</style></head><body><main><h1>GRAINVIEW &middot; WIFI</h1>@BODY@
+<p><a href="/">&larr; back to the panel</a></p></main></body></html>"""
+
+WIFI_FORM = """<p>Now: @NOW@.</p>
+<form method="post" action="/wifi">
+<label for="s">Your WiFi network</label>
+<input id="s" name="ssid" value="@SSID@" required autocapitalize="off" autocorrect="off" spellcheck="false">
+@NETS@
+<label for="p">Its password</label>
+<input id="p" name="password" type="password" autocomplete="off">
+<label style="font-weight:400"><input type="checkbox"
+ onclick="document.getElementById('p').type=this.checked?'text':'password'">show password</label>
+<button>Save and join</button></form>
+<p>GRAINVIEW then joins this network instead of running its own hotspot. If it can&rsquo;t
+(wrong name or password), its hotspot comes back after about 15 seconds, so you can try again.</p>
+@FORGET@"""
+
+WIFI_JOIN = """<p><b>Saved.</b> GRAINVIEW is joining &ldquo;@SSID@&rdquo; now.</p>
+<p>1. Connect this phone or computer back to &ldquo;@SSID@&rdquo;.<br>
+2. Wait about 10 seconds.<br>
+3. Open <a href="http://grainview.local/">grainview.local</a>.</p>
+<p>If that address doesn&rsquo;t open, use the one shown on the module under
+SETUP &rsaquo; GRAINVIEW &rsaquo; IP. If it shows AP instead, the network name or password was
+wrong: join the GRAINVIEW hotspot again and come back to this page.</p>"""
+
+WIFI_AP = """<p><b>Saved.</b> GRAINVIEW now runs its own hotspot.</p>
+<p>Join the WiFi &ldquo;@AP@&rdquo; (password &ldquo;@PW@&rdquo;), then open
+<a href="http://192.168.4.1/">192.168.4.1</a>.</p>"""

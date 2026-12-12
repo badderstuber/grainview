@@ -5,9 +5,29 @@ Multigrain** (3U granular sampler) — it's hard to use without a screen and the
 audio-file workflow is confusing. This file is the single place to pick the
 project back up if I lose the chat session.
 
-_Last updated: 2026-10-29._
+_Last updated: 2026-11-23._
 
 ---
+
+## Update 2026-11-23 — one-file install (.uf2) + WiFi setup page ✅ (hardware-tested)
+
+- **`tools/gv_build.py`** (`setup` once, then no args): MicroPython v1.29.0 for RPI_PICO2_W with
+  the app frozen in -> `dist/grainview-YYYYMMDD-<git>.uf2` (~2 MB), for a friend's GRAINVIEW: hold
+  BOOTSEL, drag the file. The board's manifest with the port's `modules/` swapped for a staged copy
+  whose `_boot.py` writes `main.py` = `import gv_main` when there's none; main.py frozen as
+  gv_main.py, the test scripts left out, the page as `gv_webpage.py` (GZ bytes). Passed via
+  `FROZEN_MANIFEST=` (rp2's CMakeLists keeps it over the board's). Toolchain + source in `build/`.
+  Files on the Pico still win (sys.path '' first), so `deploy` works on top. Updates keep
+  gv_cfg.json / wifi.json.
+- **`/wifi`** (gvnet.py; "WiFi setup" link under the panel): networks (scanned before the hotspot
+  starts - the AP can't scan - or fresh when joined) + password -> wifi.json (keeps ap_*), then
+  the WiFi starts over 1.5 s later; "forget" = hotspot only. Page served from the file, else the
+  frozen copy.
+- **Checked on the breadboard Pico:** flashed the .uf2 with only gv_cfg.json + wifi.json left
+  -> main.py written, `ui` 6 views MATCH, page + /wifi from the frozen copy; without wifi.json
+  -> `AP 192.168.4.1` after 2 s; re-saving the same network via the form -> back in 9 s. Then
+  redeployed (the Pico now runs this firmware + the deployed files).
+- **`docs/INSTALL.md`**: the guide for the friend (install, ribbon, firmware 1.4.8.0, WiFi).
 
 ## Update 2026-10-29 — every setting editable ✅ (sound + module + preset, hardware-tested)
 

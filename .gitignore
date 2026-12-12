@@ -60,3 +60,7 @@ tmp/
 
 # --- GRAINVIEW WiFi credentials (copy pico/wifi.example.json) ---
 pico/wifi.json
+
+# --- GRAINVIEW firmware build (tools/gv_build.py): toolchain + MicroPython, and the .uf2s ---
+build/
+dist/

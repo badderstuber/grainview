@@ -50,6 +50,7 @@ canvas{display:block;width:100%;aspect-ratio:1;image-rendering:pixelated;image-r
 .k.enc span{margin-top:-4px}
 .keys{margin:14px 4px 0;font-size:12px;color:var(--dim);text-align:center}
 @media (hover:none){.keys{display:none}}
+.setup{margin:16px 4px 0;text-align:center;font-size:12px}.setup a{color:var(--dim)}
 </style>
 </head>
 <body>
@@ -71,6 +72,7 @@ canvas{display:block;width:100%;aspect-ratio:1;image-rendering:pixelated;image-r
     </div>
   </div>
   <p class="keys">arrows turn · enter push · esc back · v view · f file · , . sound · b a/b · s setup</p>
+  <p class="setup"><a href="/wifi">WiFi setup</a></p>
 </main>
 <script>
 const $=id=>document.getElementById(id), cv=$('oled'), cx=cv.getContext('2d'), img=cx.createImageData(128,128);
