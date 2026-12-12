@@ -15,9 +15,10 @@ Hardware hookup. JTRACE is a 1.27mm-pitch ARM CoreSight-20 (Debug+Trace) header
     (SWO -> pin 6 only if you later want ITM trace; nRESET -> pin 10 if needed)
 CoreSight-20 pinout: 1=VTREF 2=SWDIO 3=GND 4=SWCLK 5=GND 6=SWO 9=GNDDetect
 10=nRESET 12=TRACECLK 14/16/18/20=TRACEDATA0-3; other odd pins GND.
+(Standard pinout. Measured on the Multigrain: pins 3 and 5 are GND, pin 9 is not.)
 Do NOT power the module from the ST-Link - it already has rack power. Only if
 the probe refuses to detect target voltage, connect ST-Link 3V3 -> JTRACE pin 1
-(VTREF). Verify pin 1 ~3.3V and GND pins with a multimeter first.
+(VTREF). Verify pin 1 ~3.3V and GND on pins 3 and 5 with a multimeter first.
 
 Usage:
     tools/venv/bin/python tools/mg_peek.py --probes            # list ST-Links

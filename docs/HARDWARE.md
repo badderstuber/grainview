@@ -23,8 +23,13 @@ the PCBs copy the breadboard pin map exactly, so the breadboard firmware runs un
   other side). Pico 3V3(OUT) feeds the OLED as now (OLED ≈ 30–50 mA, well inside 300 mA).
   Bulk caps on +12 V and 5 V.
 - **SWD:** SWCLK GP14, SWDIO GP15 via **33–100 Ω series resistors**; VTREF → 1 kΩ → GP26/ADC0
-  (detects a powered Multigrain); GND on the odd pins. nRESET: route to a spare GPIO through a
-  jumper/DNP resistor (optional; we don't use it today). Ribbon kept short (< 15 cm).
+  (detects a powered Multigrain); GND on J3 pins 3, 5 and 9 (pin 7 unconnected). nRESET: route
+  to a spare GPIO through a jumper/DNP resistor (optional; we don't use it today). Ribbon kept
+  short (< 15 cm).
+  **Pin 9:** on the Multigrain's JTRACE only pins 3 and 5 are ground; pin 9 (GNDDetect) is not
+  (measured 2026-12-12). J3 still grounds pin 9, so the ribbon pulls the Multigrain's pin 9 pad
+  to GND. That is harmless, but a solder bridge between JTRACE pins 9 and 10 (nRESET) would
+  then hold the Multigrain in reset (the header check in `INSTALL.md` tests for it).
 - **Controls:** buttons and encoder to GND, internal pull-ups (RP2350 erratum E9: pull-ups only).
   Optional 100 nF on encoder A/B footprints (DNP by default; IRQ decoder works without).
 - **Spare GPIOs** (GP5, 13, 16, 22, 27, 28) broken out to a small 0.1" header for later

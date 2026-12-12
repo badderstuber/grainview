@@ -409,7 +409,11 @@ _Last updated: 2026-11-23._
   (Cortex-M7), **DBGMCU_IDCODE `0x20036450` → dev 0x450 = STM32H743/753, rev V** (settles the
   MCU question below). VTREF sense on GP26 = 3.30 V. Run: `gv_pico.py quit` then
   `mpremote run pico/swdtest.py`; replug / `mpremote reset` for the screen firmware.
-- **JTRACE pin 1 = the pin with the tiny white arrow** (bottom left as Leo views the board).
+- **JTRACE pin 1 = the pin with the tiny white arrow** (bottom left as Leo views the board,
+  JTRACE label above the pins; square pad, the rest are round).
+- **JTRACE grounds, measured 2026-12-12 (unpowered continuity):** pins 3 and 5 = GND; **pin 9
+  (GNDDetect) does NOT beep to GND** on the Multigrain, so only 3 and 5 count as ground. The
+  header check in `docs/INSTALL.md` is written to match.
 - **PIO SWD driver `pico/swd.py`** (same night): PIO shifts bits, Python does the protocol,
   block reads in a `@micropython.viper` loop on the PIO0 FIFO registers (plain Python was
   ~280 µs/word). API: `connect / read32 / write32 / write8 / read_block32 / read_block8`.
@@ -837,7 +841,8 @@ the beat. Module never sounded, patch untouched.
 - `JTRACE` = **2×10, 1.27 mm (0.05") ARM CoreSight-20** header, unpopulated, on
   the Backpack next to the BOOT button. Measured ~13 mm long → 1.27 mm pitch.
 - CoreSight-20 pinout: 1=VTREF, 2=SWDIO, 3=GND, 4=SWCLK, 5=GND, 6=SWO,
-  9=GNDDetect, 10=nRESET, 12=TRACECLK, 14/16/18/20=TRACEDATA0-3, other odd=GND.
+  9=GNDDetect, 10=nRESET, 12=TRACECLK, 14/16/18/20=TRACEDATA0-3, other odd=GND
+  (standard pinout; on the Multigrain only 3 and 5 are confirmed GND, pin 9 is not).
   The SWD subset (pins 1–10) includes SWDIO/SWCLK/GND/VTREF/SWO/nRESET — all we
   need (SWO too, for ITM later). Only parallel trace (11–20) is dropped.
 - **Hardware in hand:** genuine ST-Link/V2 (CN3 = 20-pin 2.54 mm JTAG, + its
@@ -848,7 +853,7 @@ the beat. Module never sounded, patch untouched.
 - Connection chain: ST-Link CN3 → 20-pin ribbon → Olimex 2.54 side; Olimex
   1.27 side → grey cable → soldered 2×5 header on JTRACE pins 1–10.
 - Module stays on **rack power**. Do NOT power from the ST-Link; VTREF is sensed
-  through the chain. Multimeter-check first: pin 1 ≈ 3.3 V, odd pins = GND.
+  through the chain. Multimeter-check first: pin 1 ≈ 3.3 V, pins 3 and 5 = GND.
 
 ---
 
@@ -878,7 +883,7 @@ libusb (`libusb-package`), so no Homebrew needed for the ST-Link.
 ## NEXT STEPS (day-of, once the 2×5 header is soldered)
 
 1. Solder the 2×5 1.27 mm header into **JTRACE pins 1–10**. Multimeter-check
-   (pin 1 ≈ 3.3 V, odd pins = GND). Wire the chain above.
+   (pin 1 ≈ 3.3 V, pins 3 and 5 = GND). Wire the chain above.
 2. Prove the link + identify the chip:
    ```
    tools/venv/bin/python tools/mg_peek.py --probes
